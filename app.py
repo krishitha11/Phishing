@@ -138,10 +138,10 @@ if st.button("Analyze message", type="primary", disabled=not email.strip()):
                     lambda samples: probability_fn(samples, tokenizer, model, torch, max_length),
                     labels=(0, 1),
                     num_features=num_features,
-                    num_samples=1000,
+                    num_samples=300,
                 )
             st.subheader("Words influencing this prediction")
-            st.caption("Green words support the selected class; red words count against it.")
+            st.caption("Positive numbers push toward the predicted class; negative numbers push against it.")
             ranked_terms = explanation.as_list(label=1 if phishing_probability >= 0.5 else 0)
             st.code(
                 "\n".join(f"{term[:42]:42s} {weight:+.4f}" for term, weight in ranked_terms),
