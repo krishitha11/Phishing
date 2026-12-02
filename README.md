@@ -6,6 +6,14 @@ A prototype for screening WhatsApp messages that contain phishing-style email co
 
 The Streamlit app runs a fine-tuned RoBERTa classifier and shows a LIME explanation. The checkpoint was trained and evaluated on phishing-email data. It accepts WhatsApp-style text, but WhatsApp-specific accuracy has not been measured. URLs are treated as text; the app does not open links or check domain reputation. Do not use this prototype as a security decision on its own.
 
+## 🚀 Live Demo
+
+The Phishing Email Detection application is deployed using Streamlit.
+
+**Try the application here:**
+
+[Phishing Email Detection – Live App](https://phishing-qy5bjzjyztunyeqgjdulxe.streamlit.app/)
+
 ## Run the app
 
 ```bash
