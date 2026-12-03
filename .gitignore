@@ -1,5 +1,5 @@
 __pycache__/
 *.py[cod]
 .venv/
-.streamlit/
+.streamlit/secrets.toml
 models/roberta-phishing/

@@ -1,4 +1,6 @@
-"""Streamlit interface for the fine-tuned RoBERTa phishing classifier."""
+"""ChatSafe: a WhatsApp-style demo of the fine-tuned RoBERTa phishing classifier."""
+from datetime import datetime, timedelta, timezone
+from html import escape
 from pathlib import Path
 import os
 import shutil
@@ -56,7 +58,7 @@ def download_checkpoint(target: Path) -> None:
         shutil.copytree(staging_path, target)
 
 
-@st.cache_resource(show_spinner="Loading RoBERTa model…")
+@st.cache_resource(show_spinner="Loading the model… the first run downloads about 450 MB.")
 def load_model(model_dir: str):
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
@@ -92,63 +94,151 @@ def probability_fn(texts, tokenizer, model, torch, max_length: int):
     return np.asarray(results)
 
 
-st.set_page_config(page_title="WhatsApp Message Spam Detection", page_icon="💬", layout="centered")
-st.title("WhatsApp Message Spam Detection")
-st.caption("Email-trained phishing and spam text classifier with LIME explanations")
+MAX_LENGTH = 256
+IST = timezone(timedelta(hours=5, minutes=30))
+# Scores between these two limits are shown as "Not sure" instead of safe or spam.
+SAFE_BELOW = 0.35
+SPAM_FROM = 0.65
 
-with st.sidebar:
-    st.header("Model")
-    model_dir = st.text_input(
-        "Checkpoint folder",
-        value=os.environ.get("PHISHING_MODEL_DIR", str(DEFAULT_MODEL_DIR)),
-        help="A folder containing the exported Hugging Face model and tokenizer files.",
+# (sender, text, time) shown when the app opens.
+STARTING_MESSAGES = [
+    ("Maya", "Hey! Are we still meeting at the library after class?", "9:14 AM"),
+    ("Campus Updates", "Reminder: the robotics club meets in Lab 204 at 4 PM today.", "9:18 AM"),
+    ("Unknown number", "URGENT: Your bank account will be blocked today. Verify now at "
+     "http://secure-bank-login.example.net", "9:22 AM"),
+    ("Arjun", "Can you send me the notes from yesterday's DBMS lecture?", "9:31 AM"),
+    ("Unknown number", "Congratulations! You have won Rs 25,00,000 in the lucky draw. "
+     "Send your bank details to claim your prize now.", "9:40 AM"),
+]
+# Arrive one at a time when "Receive next message" is pressed.
+LATER_MESSAGES = [
+    ("Priya", "Please submit the assignment on the college portal by Friday."),
+    ("Unknown number", "Your parcel is on hold. Pay the delivery fee at http://parcel-pay.example.com"),
+    ("Maya", "Happy birthday!! Have a great year"),
+    ("Unknown number", "Earn Rs 5000 daily from home. No experience needed. Message us now!"),
+]
+
+CSS = """
+<style>
+.chat {background:#efeae2; border-radius:14px; overflow:hidden; border:1px solid #d9d3c8;}
+.bar {background:#075e54; color:#fff; padding:12px 16px; font-weight:600;
+      display:flex; justify-content:space-between; gap:8px;}
+.msgs {padding:14px; display:flex; flex-direction:column; gap:10px;}
+.msg {align-self:flex-start; max-width:85%; background:#fff; color:#111b21;
+      border-radius:0 10px 10px 10px; padding:8px 12px; border-left:5px solid;
+      box-shadow:0 1px 1px rgba(0,0,0,.12); overflow-wrap:anywhere;}
+.msg.safe {border-color:#1f9d55;}
+.msg.spam {border-color:#d93025; background:#fdecea;}
+.msg.unsure {border-color:#c98a00; background:#fff8e5;}
+.who {font-size:.8rem; font-weight:700; color:#075e54;}
+.text {white-space:pre-wrap;}
+.meta {display:flex; justify-content:space-between; align-items:center; gap:16px;
+       margin-top:6px; font-size:.75rem; color:#667781;}
+.tag {font-weight:700;}
+.safe .tag {color:#146c3a;}
+.spam .tag {color:#b3261e;}
+.unsure .tag {color:#8a5d00;}
+</style>
+"""
+
+
+def verdict(score: float) -> tuple[str, str]:
+    """Map a phishing probability to a CSS class and a label."""
+    if score >= SPAM_FROM:
+        return "spam", "⚠ Spam warning"
+    if score < SAFE_BELOW:
+        return "safe", "✓ Looks safe"
+    return "unsure", "? Not sure, check carefully"
+
+
+def bubble(message: dict) -> str:
+    kind, label = verdict(message["score"])
+    # Escape user text so it is displayed, never run as HTML. Links stay unclickable.
+    return (
+        f'<div class="msg {kind}"><div class="who">{escape(message["sender"])}</div>'
+        f'<div class="text">{escape(message["text"])}</div>'
+        f'<div class="meta"><span class="tag">{label} · {message["score"]:.0%} spam score</span>'
+        f'<span>{escape(message["time"])}</span></div></div>'
     )
-    max_length = st.slider("Maximum tokens", min_value=64, max_value=512, value=256, step=32)
-    num_features = st.slider("Words shown in explanation", min_value=5, max_value=30, value=12)
 
-st.info(
-    "Paste a message below. This checkpoint was trained on email data; its accuracy on "
-    "WhatsApp messages has not been evaluated. Links are treated as text, not checked for safety."
+
+st.set_page_config(page_title="ChatSafe · Fake WhatsApp Message Detection", page_icon="💬")
+st.title("ChatSafe")
+st.caption("Fake WhatsApp Message Detection · College project")
+
+model_dir = os.environ.get("PHISHING_MODEL_DIR", str(DEFAULT_MODEL_DIR))
+try:
+    tokenizer, model, torch = load_model(model_dir)
+except (ImportError, OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
+    st.error(f"Detection is off because the model could not be loaded: {exc}")
+    st.info("Check your internet connection and reload the page.")
+    st.stop()
+
+
+def score_texts(texts):
+    return probability_fn(texts, tokenizer, model, torch, MAX_LENGTH)
+
+
+def add_message(sender: str, text: str, time: str = "") -> None:
+    st.session_state.messages.append({
+        "sender": sender,
+        "text": text,
+        "time": time or datetime.now(IST).strftime("%I:%M %p").lstrip("0"),
+        "score": float(score_texts([text])[0][1]),
+    })
+
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+    st.session_state.next_sample = 0
+    for sample in STARTING_MESSAGES:
+        add_message(*sample)
+
+typed = st.chat_input("Paste a message to check it")
+if typed and typed.strip():
+    add_message("Test sender", typed.strip())
+
+left, right = st.columns(2)
+remaining = st.session_state.next_sample < len(LATER_MESSAGES)
+if left.button("Receive next message", disabled=not remaining, use_container_width=True):
+    add_message(*LATER_MESSAGES[st.session_state.next_sample])
+    st.session_state.next_sample += 1
+    st.rerun()
+if right.button("Reset chat", use_container_width=True):
+    del st.session_state["messages"]
+    st.rerun()
+
+messages = st.session_state.messages
+kinds = [verdict(m["score"])[0] for m in messages]
+for column, (name, kind) in zip(st.columns(3), [("Safe", "safe"), ("Spam", "spam"), ("Not sure", "unsure")]):
+    column.metric(name, kinds.count(kind))
+
+st.html(
+    CSS + '<div class="chat"><div class="bar"><span>Campus &amp; friends</span>'
+    '<span>● Detection on</span></div><div class="msgs">'
+    + "".join(bubble(m) for m in messages) + "</div></div>"
 )
-st.caption("If the checkpoint is not already installed, the app downloads it on first use. When hosted, submitted messages are processed by the hosting server.")
-email = st.text_area("Message text", height=240, placeholder="Paste a WhatsApp message here…")
 
-if st.button("Analyze message", type="primary", disabled=not email.strip()):
-    try:
-        tokenizer, model, torch = load_model(model_dir)
-    except (FileNotFoundError, OSError, ValueError) as exc:
-        st.error(f"Could not load a fine-tuned model: {exc}")
-        st.info("Run the RoBERTa notebook, download its model archive, extract it, and select that folder above.")
-    else:
-        try:
-            scores = probability_fn([email], tokenizer, model, torch, max_length)[0]
-            phishing_probability = float(scores[1])
-            label = "Likely phishing" if phishing_probability >= 0.5 else "Likely legitimate"
-            st.subheader(label)
-            st.metric("Phishing probability", f"{phishing_probability:.1%}")
-            st.progress(phishing_probability)
-            st.caption("This is a model estimate, not a security guarantee. Verify suspicious requests through a trusted channel.")
+with st.expander("Why was a message marked this way?"):
+    choice = st.selectbox(
+        "Message", range(len(messages)), index=len(messages) - 1,
+        format_func=lambda i: f'{messages[i]["sender"]}: {messages[i]["text"][:60]}',
+    )
+    if st.button("Explain with LIME"):
+        from lime.lime_text import LimeTextExplainer
 
-            from lime.lime_text import LimeTextExplainer
-
-            explainer = LimeTextExplainer(class_names=["Legitimate", "Phishing"])
-            with st.spinner("Generating LIME explanation…"):
-                explanation = explainer.explain_instance(
-                    email,
-                    lambda samples: probability_fn(samples, tokenizer, model, torch, max_length),
-                    labels=(0, 1),
-                    num_features=num_features,
-                    num_samples=300,
-                )
-            st.subheader("Words influencing this prediction")
-            st.caption("Positive numbers push toward the predicted class; negative numbers push against it.")
-            ranked_terms = explanation.as_list(label=1 if phishing_probability >= 0.5 else 0)
-            st.code(
-                "\n".join(f"{term[:42]:42s} {weight:+.4f}" for term, weight in ranked_terms),
-                language=None,
+        explainer = LimeTextExplainer(class_names=["Legitimate", "Phishing"], random_state=42)
+        with st.spinner("Generating explanation…"):
+            explanation = explainer.explain_instance(
+                messages[choice]["text"], score_texts, labels=(1,),
+                num_features=10, num_samples=300,
             )
-        except (ImportError, OSError, ValueError, RuntimeError) as exc:
-            st.error(f"Analysis could not be completed: {exc}")
+        st.caption("Positive numbers push toward spam; negative numbers push toward safe.")
+        st.code("\n".join(f"{term[:30]:30s} {weight:+.4f}"
+                          for term, weight in explanation.as_list(label=1)), language=None)
 
-st.divider()
-st.caption("For research and demonstration only. Do not rely on this prototype as the sole defense against phishing.")
+st.caption(
+    "Demo with sample messages; it is not connected to WhatsApp. The model was trained on "
+    "email data and its accuracy on WhatsApp messages has not been measured. Short messages "
+    "are especially unreliable. Links are read as text, never opened or checked."
+)

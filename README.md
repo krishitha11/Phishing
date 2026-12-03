@@ -1,10 +1,10 @@
-# WhatsApp Message Spam Detection
+# ChatSafe: Fake WhatsApp Message Detection
 
 A prototype for screening WhatsApp messages that contain phishing-style email content or suspicious links.
 
 ## What the current model does
 
-The Streamlit app runs a fine-tuned RoBERTa classifier and shows a LIME explanation. The checkpoint was trained and evaluated on phishing-email data. It accepts WhatsApp-style text, but WhatsApp-specific accuracy has not been measured. URLs are treated as text; the app does not open links or check domain reputation. Do not use this prototype as a security decision on its own.
+The Streamlit app shows a WhatsApp-style chat and screens each message with a fine-tuned RoBERTa classifier. Spam score 65% or higher is red, below 35% is green, and anything between is amber (not sure). A LIME explanation is available for any message. The checkpoint was trained and evaluated on phishing-email data. It accepts WhatsApp-style text, but WhatsApp-specific accuracy has not been measured. URLs are treated as text; the app does not open links or check domain reputation. Do not use this prototype as a security decision on its own.
 
 ## 🚀 Live Demo
 
@@ -25,7 +25,7 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-On the first analysis, the app downloads the published checkpoint from the GitHub release into `models/roberta-phishing/` (about 450 MB). Later runs use the local copy. If hosted, submitted message text is processed by the hosting server; avoid entering private messages.
+On first launch, the app downloads the published checkpoint from the GitHub release into `models/roberta-phishing/` (about 450 MB). Later runs use the local copy. If hosted, submitted message text is processed by the hosting server; avoid entering private messages.
 
 ## Train the checkpoint
 
