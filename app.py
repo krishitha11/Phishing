@@ -130,6 +130,8 @@ CSS = """
 .msg.safe {border-color:#1f9d55;}
 .msg.spam {border-color:#d93025; background:#fdecea;}
 .msg.unsure {border-color:#c98a00; background:#fff8e5;}
+.msg.off {border-color:#b0b7bb;}
+.off .tag {color:#667781;}
 .who {font-size:.8rem; font-weight:700; color:#075e54;}
 .text {white-space:pre-wrap;}
 .meta {display:flex; justify-content:space-between; align-items:center; gap:16px;
@@ -151,13 +153,17 @@ def verdict(score: float) -> tuple[str, str]:
     return "unsure", "? Not sure, check carefully"
 
 
-def bubble(message: dict) -> str:
-    kind, label = verdict(message["score"])
+def bubble(message: dict, checking: bool = True) -> str:
+    if message["score"] is None or not checking:
+        kind, label, shown = "off", "Not checked", "Not checked (detection is off)"
+    else:
+        kind, label = verdict(message["score"])
+        shown = f'{label} · {message["score"]:.0%} spam score'
     # Escape user text so it is displayed, never run as HTML. Links stay unclickable.
     return (
         f'<div class="msg {kind}"><div class="who">{escape(message["sender"])}</div>'
         f'<div class="text">{escape(message["text"])}</div>'
-        f'<div class="meta"><span class="tag">{label} · {message["score"]:.0%} spam score</span>'
+        f'<div class="meta"><span class="tag">{shown}</span>'
         f'<span>{escape(message["time"])}</span></div></div>'
     )
 
@@ -184,7 +190,8 @@ def add_message(sender: str, text: str, time: str = "") -> None:
         "sender": sender,
         "text": text,
         "time": time or datetime.now(IST).strftime("%I:%M %p").lstrip("0"),
-        "score": float(score_texts([text])[0][1]),
+        # Messages that arrive while detection is off are kept unchecked.
+        "score": float(score_texts([text])[0][1]) if st.session_state.get("detection", True) else None,
     })
 
 
@@ -229,11 +236,19 @@ def suspicious_words(text: str) -> list[str]:
     return [w for w, _ in ranked[:5]]
 
 
+detection_on = st.toggle("Detection", value=True, key="detection",
+                         help="Turn off to show messages without checking them.")
 if "messages" not in st.session_state:
     st.session_state.messages = []
     st.session_state.next_sample = 0
     for sample in STARTING_MESSAGES:
         add_message(*sample)
+
+if detection_on:
+    # Check any messages that arrived while detection was off.
+    for waiting in st.session_state.messages:
+        if waiting["score"] is None:
+            waiting["score"] = float(score_texts([waiting["text"]])[0][1])
 
 typed = st.chat_input("Paste a message to check it")
 if typed and typed.strip():
@@ -250,14 +265,17 @@ if right.button("Reset chat", use_container_width=True):
     st.rerun()
 
 messages = st.session_state.messages
-kinds = [verdict(m["score"])[0] for m in messages]
-for column, (name, kind) in zip(st.columns(3), [("Safe", "safe"), ("Spam", "spam"), ("Not sure", "unsure")]):
+kinds = [verdict(m["score"])[0] if detection_on and m["score"] is not None else "off" for m in messages]
+columns = [("Safe", "safe"), ("Spam", "spam"), ("Not sure", "unsure")]
+if "off" in kinds:
+    columns.append(("Not checked", "off"))
+for column, (name, kind) in zip(st.columns(len(columns)), columns):
     column.metric(name, kinds.count(kind))
 
 st.html(
     CSS + '<div class="chat"><div class="bar"><span>Campus &amp; friends</span>'
-    '<span>● Detection on</span></div><div class="msgs">'
-    + "".join(bubble(m) for m in messages) + "</div></div>"
+    '<span>● Detection ' + ("on" if detection_on else "off") + '</span></div><div class="msgs">'
+    + "".join(bubble(m, detection_on) for m in messages) + "</div></div>"
 )
 
 with st.expander("Why was a message marked this way?"):
@@ -267,8 +285,10 @@ with st.expander("Why was a message marked this way?"):
     )
     if st.button("Explain this message"):
         picked = messages[choice]
-        kind, label = verdict(picked["score"])
-        if kind == "safe":
+        kind = verdict(picked["score"])[0] if detection_on and picked["score"] is not None else "off"
+        if kind == "off":
+            st.info("This message has not been checked. Turn Detection on to check it.")
+        elif kind == "safe":
             st.success(
                 "This looks like a normal message. It has no scary deadline, no threat, "
                 "no link to click, and no request for money or private details."
