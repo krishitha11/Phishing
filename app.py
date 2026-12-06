@@ -188,6 +188,47 @@ def add_message(sender: str, text: str, time: str = "") -> None:
     })
 
 
+# Common scam tricks, in plain English: (pattern in the message, explanation).
+SCAM_SIGNS = [
+    (r"\b(urgent|immediately|right now|asap|last chance|final notice|expires?|within \d+ (hours?|minutes?))\b|\btoday\b",
+     "It pushes you to hurry. Scammers create pressure so you act before you think."),
+    (r"\b(blocked|suspended|locked|deactivated|terminated|closed)\b",
+     "It threatens to take something away, like blocking your account. A real bank "
+     "would not warn you like this in a chat message."),
+    (r"\b(verify|confirm|update|login|log in|click|claim)\b",
+     "It tells you to verify, update or claim something. That is how scammers get you onto a fake page."),
+    (r"https?://|www\.|\b\w+\.(com|net|org|in|xyz|info)\b|bit\.ly",
+     "It contains a link. Scam links look real but lead to fake websites, so do not open links from unknown senders."),
+    (r"\b(won|winner|prize|lottery|lucky draw|congratulations|reward|free gift|gift card|earn)\b|rs\.? ?\d|₹ ?\d",
+     "It promises money or a prize you never asked for. If you did not enter anything, you did not win."),
+    (r"\b(otp|password|pin|cvv|card number|bank details|account number|aadhaar|kyc)\b",
+     "It asks for private or bank details. Real banks never ask for these in a chat."),
+    (r"\b(parcel|courier|delivery fee|customs)\b",
+     "It pretends to be a delivery company and asks for a small fee. This is a common trick."),
+]
+STOP_WORDS = {"the", "a", "an", "is", "are", "to", "of", "and", "or", "in", "on", "at", "your", "you",
+              "now", "for", "it", "be", "will", "can", "by", "this", "that", "com", "net", "http", "https"}
+
+
+def scam_signs(sender: str, text: str) -> list[str]:
+    import re
+
+    signs = [explanation for pattern, explanation in SCAM_SIGNS if re.search(pattern, text, re.I)]
+    if sender.lower().startswith("unknown"):
+        signs.insert(0, "It comes from a number that is not saved in your contacts.")
+    return signs
+
+
+def suspicious_words(text: str) -> list[str]:
+    """Words the model leaned on most when calling the message spam (via LIME)."""
+    from lime.lime_text import LimeTextExplainer
+
+    explainer = LimeTextExplainer(class_names=["Legitimate", "Phishing"], random_state=42)
+    explanation = explainer.explain_instance(text, score_texts, labels=(1,), num_features=12, num_samples=300)
+    ranked = [(w, x) for w, x in explanation.as_list(label=1) if x > 0 and w.lower() not in STOP_WORDS]
+    return [w for w, _ in ranked[:5]]
+
+
 if "messages" not in st.session_state:
     st.session_state.messages = []
     st.session_state.next_sample = 0
@@ -224,18 +265,34 @@ with st.expander("Why was a message marked this way?"):
         "Message", range(len(messages)), index=len(messages) - 1,
         format_func=lambda i: f'{messages[i]["sender"]}: {messages[i]["text"][:60]}',
     )
-    if st.button("Explain with LIME"):
-        from lime.lime_text import LimeTextExplainer
-
-        explainer = LimeTextExplainer(class_names=["Legitimate", "Phishing"], random_state=42)
-        with st.spinner("Generating explanation…"):
-            explanation = explainer.explain_instance(
-                messages[choice]["text"], score_texts, labels=(1,),
-                num_features=10, num_samples=300,
+    if st.button("Explain this message"):
+        picked = messages[choice]
+        kind, label = verdict(picked["score"])
+        if kind == "safe":
+            st.success(
+                "This looks like a normal message. It has no scary deadline, no threat, "
+                "no link to click, and no request for money or private details."
             )
-        st.caption("Positive numbers push toward spam; negative numbers push toward safe.")
-        st.code("\n".join(f"{term[:30]:30s} {weight:+.4f}"
-                          for term, weight in explanation.as_list(label=1)), language=None)
+        else:
+            (st.error if kind == "spam" else st.warning)(
+                "This message looks like a scam." if kind == "spam"
+                else "Not sure about this one. Check it carefully before replying."
+            )
+            signs = scam_signs(picked["sender"], picked["text"])
+            if signs:
+                st.markdown("**What looks suspicious:**")
+                for sign in signs:
+                    st.markdown(f"- {sign}")
+            else:
+                st.markdown(
+                    "No single obvious trick stands out, but the overall wording is "
+                    "similar to scam messages the model learned from."
+                )
+            with st.spinner("Finding the words the model reacted to…"):
+                words = suspicious_words(picked["text"])
+            if words:
+                st.markdown("**Words that made the model suspicious:** " + ", ".join(f"`{w}`" for w in words))
+            st.caption("When unsure, do not click links or share details. Contact the person or company directly using a number you already trust.")
 
 st.caption(
     "Demo with sample messages; it is not connected to WhatsApp. The model was trained on "
