@@ -21,7 +21,8 @@ def download_checkpoint(target):
     from pathlib import PurePosixPath
     from urllib.request import Request, urlopen
     if target.exists():
-        raise FileNotFoundError("The model folder exists but is incomplete. Remove it and try again.")
+        import shutil
+        shutil.rmtree(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="chatsafe-model-") as tmp:
         archive_path = Path(tmp) / "model.zip"
@@ -42,10 +43,17 @@ def download_checkpoint(target):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     with archive.open(item) as src, dest.open("wb") as out:
                         shutil.copyfileobj(src, out)
-        missing = REQUIRED - {p.name for p in staging.iterdir() if p.is_file()}
+        # Some model exports place the checkpoint inside a single nested directory.
+        checkpoint_root = staging
+        if not REQUIRED.issubset({p.name for p in checkpoint_root.iterdir() if p.is_file()}):
+            candidates = [p for p in staging.rglob("config.json")
+                          if REQUIRED.issubset({x.name for x in p.parent.iterdir() if x.is_file()})]
+            if candidates:
+                checkpoint_root = candidates[0].parent
+        missing = REQUIRED - {p.name for p in checkpoint_root.iterdir() if p.is_file()}
         if missing:
-            raise ValueError("Model archive is missing: " + ", ".join(sorted(missing)))
-        shutil.copytree(staging, target)
+            raise ValueError("Downloaded model archive is missing: " + ", ".join(sorted(missing)))
+        shutil.copytree(checkpoint_root, target)
 
 @st.cache_resource(show_spinner="Loading ChatSafe AI…")
 def load_model(model_dir):
@@ -121,6 +129,17 @@ header[data-testid="stHeader"] {background:transparent;}
 .tagline {font-size:.92rem;color:#d5eee8;margin-top:5px;}
 .online {background:#ffffff20;border:1px solid #ffffff55;border-radius:30px;padding:9px 15px;font-size:.84rem;font-weight:700;}
 .toolbar {background:#fff;border:1px solid #e6e9e4;border-radius:16px;padding:12px 15px;margin:12px 0 16px;box-shadow:0 4px 16px #183c320c;}
+div[data-testid="stHorizontalBlock"] {align-items:center;}
+div[data-testid="stMetric"] {background:#fff;border:1px solid #e7e4dc;border-radius:16px;padding:12px 15px;}
+div[data-testid="stSelectbox"] label {font-weight:700;color:#52635c;}
+div.stButton>button:focus {border-color:#128c7e;box-shadow:0 0 0 2px #128c7e22;}
+.chatbody {position:relative;}
+.chatbody:before {content:"";display:block;text-align:center;color:#728078;font-size:.75rem;margin:0 auto 14px;}
+.bubble {transition:transform .15s ease,box-shadow .15s ease;}
+.bubble:hover {transform:translateY(-1px);box-shadow:0 6px 16px #00000012;}
+.sender {display:flex;align-items:center;gap:7px;}
+.result {border-top:4px solid #128c7e;}
+
 .chatbody {background-color:#e9e3d8;background-image:radial-gradient(#d8d0c3 0.7px,transparent .7px);
  background-size:14px 14px;padding:20px;border-radius:0 0 17px 17px;min-height:500px;}
 .bubble {background:#fff;border-radius:5px 16px 16px 16px;padding:13px 15px;margin:0 0 15px;
@@ -172,7 +191,6 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # Main controls: detection can be switched on/off independently of scanning.
-st.markdown('<div class="toolbar">', unsafe_allow_html=True)
 toggle_col, scan_col, receive_col, clear_col = st.columns([1.05, 1.25, 1.15, 1])
 with toggle_col:
     detection_enabled = st.toggle("Detection", key="detection_enabled")
@@ -183,8 +201,7 @@ with receive_col:
     add_sample = st.button("＋ Receive message", use_container_width=True)
 with clear_col:
     clear_chat = st.button("↻ Reset", use_container_width=True)
-st.markdown('</div>', unsafe_allow_html=True)
-
+ 
 if clear_chat:
     st.session_state.messages = []
     st.session_state.scanned = {}
@@ -216,6 +233,7 @@ if scan_all and st.session_state.messages and st.session_state.detection_enabled
         st.success("Chat scan complete.")
     except Exception as exc:
         st.error("ChatSafe could not load or run the model: " + str(exc))
+        st.info("The scan button is working, but the model could not start. The error above tells us what to fix.")
 
 results = [st.session_state.scanned.get(str(i)) for i in range(len(st.session_state.messages))]
 safe_count = sum(1 for r in results if r and r["verdict"] == "safe")
@@ -260,6 +278,17 @@ with right:
             format_func=lambda i: st.session_state.messages[i]["sender"] + " · " + st.session_state.messages[i]["text"][:27],
         )
         item = st.session_state.messages[selected]
+        result = st.session_state.scanned.get(str(selected))
+        if st.button("🛡️ Scan this message", type="primary", use_container_width=True,
+                     disabled=not st.session_state.detection_enabled):
+            try:
+                tokenizer, model, torch = load_model(os.environ.get("PHISHING_MODEL_DIR", str(MODEL_DIR)))
+                with st.spinner("ChatSafe is checking this message…"):
+                    st.session_state.scanned[str(selected)] = scan_message(item["text"], tokenizer, model, torch)
+                st.rerun()
+            except Exception as exc:
+                st.error("Scan could not run: " + str(exc))
+                st.info("Check that torch, transformers and lime are installed, and that the model checkpoint can be downloaded.")
         result = st.session_state.scanned.get(str(selected))
         st.markdown('<div class="result">', unsafe_allow_html=True)
         if result:
