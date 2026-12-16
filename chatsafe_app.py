@@ -115,11 +115,23 @@ st.markdown("""
 .stApp {background:#f4f1e9;}
 .block-container {max-width:1180px;padding-top:1.2rem;padding-bottom:2rem;}
 header[data-testid="stHeader"] {background:transparent;}
-.topbar {background:#075e54;color:white;border-radius:16px 16px 0 0;padding:18px 24px;
- display:flex;justify-content:space-between;align-items:center;box-shadow:0 5px 18px #163c321c;}
-.brand {font-size:1.65rem;font-weight:800;letter-spacing:-.5px;}
-.tagline {font-size:.88rem;color:#d5eee8;margin-top:3px;}
-.online {background:#0b7768;border:1px solid #61b8a8;border-radius:30px;padding:8px 13px;font-size:.82rem;}
+.topbar {background:linear-gradient(120deg,#075e54,#128c7e);color:white;border-radius:20px;padding:23px 28px;
+ display:flex;justify-content:space-between;align-items:center;box-shadow:0 10px 28px #075e542b;margin-bottom:16px;}
+.brand {font-size:2rem;font-weight:850;letter-spacing:-.8px;}
+.tagline {font-size:.92rem;color:#d5eee8;margin-top:5px;}
+.online {background:#ffffff20;border:1px solid #ffffff55;border-radius:30px;padding:9px 15px;font-size:.84rem;font-weight:700;}
+.toolbar {background:#fff;border:1px solid #e6e9e4;border-radius:16px;padding:12px 15px;margin:12px 0 16px;box-shadow:0 4px 16px #183c320c;}
+.chatbody {background-color:#e9e3d8;background-image:radial-gradient(#d8d0c3 0.7px,transparent .7px);
+ background-size:14px 14px;padding:20px;border-radius:0 0 17px 17px;min-height:500px;}
+.bubble {background:#fff;border-radius:5px 16px 16px 16px;padding:13px 15px;margin:0 0 15px;
+ max-width:92%;box-shadow:0 3px 9px #00000012;border-left:4px solid #25a56a;}
+.bubble.spam {background:#fff0ed;border-left-color:#d94b42;box-shadow:0 3px 12px #d94b4217;}
+.result {background:white;border:1px solid #e7e4dc;border-radius:18px;padding:20px;margin-top:14px;box-shadow:0 5px 18px #183c320b;}
+.stat {background:white;border:1px solid #e7e4dc;border-radius:16px;padding:16px 19px;box-shadow:0 4px 15px #183c320c;}
+div.stButton>button {border-radius:12px;border:1px solid #d5e1dc;min-height:44px;font-weight:650;}
+div.stButton>button[kind="primary"] {background:#128c7e;border-color:#128c7e;color:white;}
+div.stButton>button[kind="primary"]:hover {background:#075e54;border-color:#075e54;}
+div[data-testid="stChatInput"] {background:white;border-radius:14px;box-shadow:0 3px 12px #183c3210;}
 .stats {display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:18px 0;}
 .stat {background:white;border:1px solid #e7e4dc;border-radius:13px;padding:13px 17px;box-shadow:0 3px 12px #183c3210;}
 .stat small {color:#718078;font-weight:700;letter-spacing:.5px;}
@@ -149,25 +161,34 @@ if "messages" not in st.session_state:
     st.session_state.messages = [dict(x) for x in SAMPLES[:3]]
 if "scanned" not in st.session_state:
     st.session_state.scanned = {}
+if "detection_enabled" not in st.session_state:
+    st.session_state.detection_enabled = True
 
 st.markdown("""
 <div class="topbar">
  <div><div class="brand">💬 ChatSafe</div><div class="tagline">A safer way to read your messages</div></div>
- <div class="online">● AI protection ready</div>
+ <div class="online">● WhatsApp-style protection</div>
 </div>
 """, unsafe_allow_html=True)
 
-# Scan messages only when requested; results remain in session state.
-a, b, c = st.columns([1, 1, 2])
-with a:
-    scan_all = st.button("🔍 Scan chat", type="primary", use_container_width=True)
-with b:
-    add_sample = st.button("📩 Receive message", use_container_width=True)
-with c:
-    if st.button("↻ Clear chat", use_container_width=True):
-        st.session_state.messages = []
-        st.session_state.scanned = {}
-        st.rerun()
+# Main controls: detection can be switched on/off independently of scanning.
+st.markdown('<div class="toolbar">', unsafe_allow_html=True)
+toggle_col, scan_col, receive_col, clear_col = st.columns([1.05, 1.25, 1.15, 1])
+with toggle_col:
+    detection_enabled = st.toggle("Detection", key="detection_enabled")
+with scan_col:
+    scan_all = st.button("🛡️ Scan messages", type="primary", use_container_width=True,
+                         disabled=not st.session_state.detection_enabled)
+with receive_col:
+    add_sample = st.button("＋ Receive message", use_container_width=True)
+with clear_col:
+    clear_chat = st.button("↻ Reset", use_container_width=True)
+st.markdown('</div>', unsafe_allow_html=True)
+
+if clear_chat:
+    st.session_state.messages = []
+    st.session_state.scanned = {}
+    st.rerun()
 
 if add_sample:
     next_index = len(st.session_state.messages) % len(SAMPLES)
@@ -176,12 +197,15 @@ if add_sample:
     st.session_state.messages.append(new_message)
     st.rerun()
 
-incoming = st.chat_input("Type or paste a message to check…")
+incoming = st.chat_input("Message ChatSafe… paste or type a message here")
 if incoming:
     st.session_state.messages.append({"sender":"You added", "text":incoming, "time":"Just now"})
     st.rerun()
 
-if scan_all and st.session_state.messages:
+if not st.session_state.detection_enabled:
+    st.session_state.scanned = {}
+
+if scan_all and st.session_state.messages and st.session_state.detection_enabled:
     try:
         tokenizer, model, torch = load_model(os.environ.get("PHISHING_MODEL_DIR", str(MODEL_DIR)))
         progress = st.progress(0, text="Checking messages…")
@@ -228,7 +252,7 @@ with left:
     st.markdown('<div class="chatbody">' + ("".join(bubbles) if bubbles else '<div class="helper">Your chat is empty. Add a message to begin.</div>') + '</div>', unsafe_allow_html=True)
 
 with right:
-    st.markdown("### 🔎 Message details")
+    st.markdown("### 🔎 Message safety")
     if st.session_state.messages:
         selected = st.selectbox(
             "Choose a message",
